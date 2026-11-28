@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import copy
+import time
 from collections import deque
 from typing import Any
 
@@ -236,16 +237,27 @@ def validate_dag_advance(node_id: int) -> dict[str, Any]:
 
 
 def topological_advance(node_id: int) -> dict[str, Any]:
-    """推进进度节点（含 DAG 前置校验）。"""
+    """推进进度节点（含 DAG 前置校验与开工用料门禁）。"""
     validation = validate_dag_advance(node_id)
     if not validation["ok"]:
         return validation
+
+    # 施工节点必须收到覆盖节点用料的有效领用，才能推进
+    from app.services import material_ledger
+    material_gate = material_ledger.validate_node_material(node_id)
+    if not material_gate["ok"]:
+        return {
+            "ok": False,
+            "reason": material_gate["reason"],
+            "material_gate": material_gate,
+        }
 
     node = store.find("construction", node_id)
     before_state = copy.deepcopy(node)
     node["status"] = "已确认"
     node["pending"] = False
-    node["完成日期"] = validation.get("timestamp", "")
+    completion = validation.get("timestamp", "") or time.strftime("%Y-%m-%d")
+    node["完成日期"] = completion
 
     store.event_log.record(
         module="construction",
@@ -253,7 +265,12 @@ def topological_advance(node_id: int) -> dict[str, Any]:
         action="拓扑推进",
         before=before_state,
         after=copy.deepcopy(node),
-        extra={"node_name": node.get("节点名称", ""), "dag_order": validation.get("dag_order", [])},
+        extra={
+            "node_name": node.get("节点名称", ""),
+            "booth_no": str(node.get("备注说明", "")),
+            "dag_order": validation.get("dag_order", []),
+            "material_gate": material_gate,
+        },
     )
     return {"ok": True, "reason": f"节点 {node.get('节点名称', '')} 已推进", "node": node, "validation": validation}
 

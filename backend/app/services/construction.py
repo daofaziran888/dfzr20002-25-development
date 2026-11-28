@@ -1,11 +1,12 @@
-"""搭建进度领域服务：DAG拓扑管理、前置依赖推进、环检测。"""
+"""搭建进度领域服务：DAG拓扑管理、前置依赖推进、环检测、开工用料门禁。"""
 from __future__ import annotations
 
 from typing import Any
 
 from app.services.base import BaseModuleService
-from app.store import store
 from app.services import exhibition
+from app.services import material_ledger
+from app.store import store
 
 
 class ConstructionService(BaseModuleService):
@@ -17,7 +18,7 @@ class ConstructionService(BaseModuleService):
     STATUS_ORDER = ["草稿", "待确认", "已确认", "已撤回"]
     ACTION_RULES = {"更新进度": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"}
     NEGATIVE_ACTIONS = []
-    RELATED_MODULES = ["change_order"]
+    RELATED_MODULES = ["change_order", "material"]
 
     def validate_entry(self, values: dict[str, Any]) -> list[str]:
         errors: list[str] = []
@@ -27,6 +28,16 @@ class ConstructionService(BaseModuleService):
         # 创建后检测环
         return errors
 
+    def create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+        """登记节点时同时保留用料要求（不占用列表展示字段）。"""
+        entry, errors = super().create_entry(values)
+        if entry is None:
+            return None, errors
+        for field in ("用料名称", "用料规格", "用料数量"):
+            if values.get(field) not in (None, ""):
+                entry[field] = values.get(field)
+        return entry, errors
+
     def validate_action(self, entry_id: int, action: str) -> tuple[bool, str]:
         if action == "更新进度":
             node = store.find(self.MODULE, entry_id)
@@ -35,6 +46,10 @@ class ConstructionService(BaseModuleService):
             result = exhibition.validate_dag_advance(entry_id)
             if not result["ok"]:
                 return False, result["reason"]
+            # 只有收到有效领用（已确认且覆盖节点用料）才能推进施工节点
+            material_gate = material_ledger.validate_node_material(entry_id)
+            if not material_gate["ok"]:
+                return False, material_gate["reason"]
         return True, ""
 
     def domain_snapshot(self) -> dict[str, Any]:

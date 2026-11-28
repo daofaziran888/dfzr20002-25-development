@@ -10,6 +10,14 @@ from typing import Any
 
 from app.seed import SEED_ROWS
 
+# 物料台账是支撑业务模块的内部流水表，不作为独立业务模块出现在概览里。
+INTERNAL_MODULES = {
+    "material_ledger",
+    "material_borrow",
+    "material_count_receipt",
+    "material_request",
+}
+
 
 class EventLog:
     """记录所有跨模块有意义的业务事件，用于执行历史重建。"""
@@ -113,7 +121,7 @@ class MemoryStore:
                 self._booth_handover_index.setdefault(booth_no, []).append(row)
 
     def module_names(self) -> list[str]:
-        return sorted(self._tables)
+        return sorted(name for name in self._tables if name not in INTERNAL_MODULES)
 
     def rows(self, module: str) -> list[dict[str, Any]]:
         if module not in self._tables:
